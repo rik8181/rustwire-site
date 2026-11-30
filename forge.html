@@ -1781,7 +1781,7 @@ function docLoad(code,name){ code=String(code||'').replace(/\r\n/g,'\n'); if(!/c
 /* ======================================================================
    ACCOUNTS & CLOUD PROJECTS (Supabase + Discord login) — inactive until CLOUD is configured
    ====================================================================== */
-const CLOUD={api:'/api/forge',clientId:'1418440547441573900',redirect:'https://rustwire.co.uk/forge',maxProjects:50};
+const CLOUD={api:'/api/forge',clientId:'1418440547441573900',redirect:'https://rustwire.co.uk/forge.html',maxProjects:50};
 const cloudOn=()=>typeof location!=='undefined'&&!!CLOUD.api&&!!CLOUD.clientId&&location.protocol!=='file:';
 let USER=null, TOKEN=null, CLOUDID=null, CLOUDNAME='', PROJECTS=null, CLOUDSTATE={saving:false,dirty:false,last:null,err:''}; let cloudT=null, lastSaved='';
 const AUTHKEY='rwforge_auth';
