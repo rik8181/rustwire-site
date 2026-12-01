@@ -1766,6 +1766,9 @@ const SYSF=()=>`You are an expert Rust (the Facepunch survival game) server plug
 ${LANGRULE()}
 - Rust CUI has no rounded corners; if rounded shapes are needed, approximate them with stacked thin CuiPanel slices or use CuiRawImageComponent with a URL.
 - When asked to recreate a plugin from a store/product page or a feature description, write an ORIGINAL clean-room implementation of the described features: never reproduce or reconstruct the original author's source code, and use your own class name, author, UI design and texts (no copied branding, logos or images).
+- Known Rust API pitfalls — get these right: the tool cupboard class is BuildingPrivlidge (there is no ToolCupboard); never write "using Oxide.Core.Libraries.Timer;" (Timer is a class); put items in containers with item.MoveToContainer(container.inventory) (there is no InsertItem); current scientist prefab is "assets/rust.ai/agents/npcplayer/humannpc/scientist/scientistnpc_roam.prefab" (murderers no longer exist); the dome prefab is "assets/prefabs/visualization/sphere.prefab" as SphereEntity, sized with currentRadius/lerpRadius; set NPC health with InitializeHealth(hp, hp); CopyPaste is called with Call("TryPasteFromVector3", position, rotation, fileName, args, onFinished, onSpawned); every CUI menu with buttons needs a panel with CursorEnabled = true; find nearby entities with Vis.Entities, not by looping over BaseNetworkable.serverEntities.
+- Safety: only ever Kill() entities the plugin spawned itself; never destroy or change entities with an OwnerID (player buildings and items). Keep radiuses realistic (tens of metres, not hundreds).
+- Long plugins: if the file is longer than about 1200 lines, send it in numbered parts ("Part 1/3", "Part 2/3"…), each in its own \`\`\`csharp block, split between methods, so the reply never gets cut off. Never stop in the middle of a method.
 - After the code block, give a short bullet list: what the plugin does, permissions, commands, config keys.`;
 function buildPrompt(){
   const T=AIST.task; let p='';
@@ -1871,6 +1874,44 @@ function syntaxCheck(code){
   code.split('\n').forEach((l,i)=>{ const t=l.replace(/@"(?:[^"]|"")*"|\$?"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)'/g,'').replace(/\/\/.*$/,''); if(/"/.test(t) && !/@"/.test(l)) issues.push(`Line ${i+1}: string is not closed.`); });
   return {issues,o,c};
 }
+/* ---------- Rust API rules: known mistakes AI models make, fixed automatically when it is safe ---------- */
+const RUST_PREFAB_FIX=[
+  ['assets/prefabs/npc/scientist/scientist.prefab','assets/rust.ai/agents/npcplayer/humannpc/scientist/scientistnpc_roam.prefab'],
+  ['assets/prefabs/npc/scientist/scientistjunkpile.prefab','assets/rust.ai/agents/npcplayer/humannpc/scientist/scientistnpc_junkpile_pistol.prefab'],
+  ['assets/prefabs/npc/scientist/scientistpeacekeeper.prefab','assets/rust.ai/agents/npcplayer/humannpc/scientist/scientistnpc_peacekeeper.prefab'],
+  ['assets/prefabs/npc/scientist/heavyscientist.prefab','assets/rust.ai/agents/npcplayer/humannpc/heavyscientist/heavyscientist.prefab'],
+  ['assets/prefabs/npc/murderer/murderer.prefab','assets/prefabs/npc/scarecrow/scarecrow.prefab'],
+  ['assets/prefabs/visuals/sphere.prefab','assets/prefabs/visualization/sphere.prefab'],
+];
+const OXIDE_BASE_CALLS=new Set(['Puts','PrintWarning','PrintError','PrintToChat','PrintToConsole','SendReply','SendWarning','SendError','NextTick','NextFrame','LoadConfig','SaveConfig','LoadDefaultConfig','LoadDefaultMessages','Unsubscribe','Subscribe','RaiseError','LogToFile','LogWarning','LogError','Lang','GetConfig','SetConfig','TrackStart','TrackEnd','Call','CallHook','AddCovalenceCommand','cmd','Interface','Config','Init','Loaded','Unload','OnServerInitialized','Initialized','Instantiate','Destroy','DestroyImmediate','StartCoroutine','StopCoroutine','InvokeRepeating','CancelInvoke','Invoke','GetComponent','AddComponent','IsLoaded','Version','Name','Title','Author']);
+function rustRules(c){
+  const fixed=[], rem=[];
+  if(/^\s*using\s+Oxide\.Core\.Libraries\.Timer\s*;\s*$/m.test(c)){ c=c.replace(/^\s*using\s+Oxide\.Core\.Libraries\.Timer\s*;\s*\n/m,''); fixed.push('Removed "using Oxide.Core.Libraries.Timer;" — Timer is a class, not a namespace, so it stops the plugin from compiling.'); }
+  { const TT=/(\b(?:as|is|new|typeof\s*\(|<)\s*|[(<,]\s*|^\s*(?:(?:private|public|protected|internal|static|readonly)\s+)*)ToolCupboard(?=\s*[>)\],;]|\s+\w+\s*[;=),{]|\s*\?|\s*\[\])/gm;
+    if(!/\bclass\s+ToolCupboard\b/.test(c)&&TT.test(stripCode(c))){ c=c.replace(TT,'$1BuildingPrivlidge'); fixed.push('ToolCupboard does not exist in Rust — the type was changed to BuildingPrivlidge (the real tool cupboard class).'); } }
+  if(/\.InsertItem\s*\(/.test(c)){ const before=c; c=c.replace(/([\w.\[\]()]+?)\.InsertItem\s*\(\s*(\w+)\s*(?:,[^()]*)?\)/g,'$2.MoveToContainer($1)'); if(c!==before) fixed.push('ItemContainer.InsertItem does not exist — replaced with item.MoveToContainer(container).'); }
+  RUST_PREFAB_FIX.forEach(([o,n])=>{ if(c.includes('"'+o+'"')){ c=c.split('"'+o+'"').join('"'+n+'"'); fixed.push(`Outdated prefab ${o.replace('assets/','')} → ${n.replace('assets/','')}${/murderer/.test(o)?' (murderers were removed from Rust)':''}.`); } });
+  if(/assets\/prefabs\/npc\/scientist\/htn\//.test(c)){ c=c.replace(/"assets\/prefabs\/npc\/scientist\/htn\/[\w.]+\.prefab"/g,'"assets/rust.ai/agents/npcplayer/humannpc/scientist/scientistnpc_roam.prefab"'); fixed.push('Old HTN scientist prefabs were removed — replaced with scientistnpc_roam.'); }
+  if(/\bvoid\s+OnPlayerInit\s*\(/.test(c)){ c=c.replace(/\bvoid\s+OnPlayerInit\s*\(/g,'void OnPlayerConnected('); fixed.push('Renamed removed hook OnPlayerInit → OnPlayerConnected.'); }
+  const s=stripCode(c);
+  if(/\.Call\s*\(\s*"Paste"/.test(c)) rem.push('CopyPaste has no "Paste" API call — use Call("TryPasteFromVector3", position, rotation, fileName, args, onFinished, onSpawned). As it is, no base gets pasted.');
+  if(/sphere\.prefab/.test(c)&&/localScale/.test(s)&&!/currentRadius/.test(s)) rem.push('Dome: a SphereEntity is resized with currentRadius / lerpRadius, not transform.localScale — the dome will stay tiny.');
+  if(/\.health\s*=\s*[^=]/.test(s)&&/CreateEntity\s*\([^)]*npc/i.test(c)&&!/InitializeHealth|SetMaxHealth/.test(s)) rem.push('NPC health is set with .health = … — max health stays the same. Use npc.InitializeHealth(hp, hp).');
+  if(/CuiButton/.test(s)&&!/CursorEnabled\s*=\s*(?!false\b)\w|NeedsCursor/.test(s)) rem.push('The UI has buttons but no panel with CursorEnabled = true — players get no mouse cursor and can\'t click anything.');
+  if(/\.Kill\s*\(/.test(s)&&/(Vis\.Entities|OverlapSphere|serverEntities)/.test(s)&&!/OwnerID/.test(s)) rem.push('DANGER: entities found by an area search are later destroyed (Kill) without checking OwnerID — this can delete players\' bases. Only kill entities the plugin spawned itself.');
+  { const fn=[...s.matchAll(/\b(?:private|public|protected|internal)?\s*(?:static\s+)?[\w<>,\[\]\s]+?\s+(\w+)\s*\([^;{}]*\)\s*(?:where\s+[^{]+)?\{/g)];
+    fn.forEach(m=>{ const start=m.index; let d=0,i=s.indexOf('{',start),end=i; for(;end<s.length;end++){ if(s[end]==='{') d++; else if(s[end]==='}'){ d--; if(!d) break; } } const body=s.slice(i,end);
+      if(/foreach\s*\([^)]*\bin\s+BaseNetworkable\.serverEntities\)/.test(body)&&/sqrMagnitude|Vector3\.Distance/.test(body)) rem.push(`${m[1]}() loops over every entity on the server to find nearby ones — slow on big servers. Use Vis.Entities(position, radius, list).`); }); }
+  { const big=[...c.matchAll(/(?:Protection|Dome|Zone|Event|Base|Raid|Clear|Kill|Remove|Despawn)[\w ]*(?:Radius|Distance)[\w ]*"\)\]\s*public\s+float\s+\w+\s*=\s*(\d+(?:\.\d+)?)f?/g)].filter(m=>+m[2]>=300); if(big.length) rem.push(`Very large default radius (${big.map(m=>m[2]).join(', ')} m) — check that it is not meant to be much smaller.`); }
+  { const defined=new Set([...s.matchAll(/\b(\w+)\s*(?:<[^<>()]*>)?\s*\([^;{}()]*\)\s*(?:where\s+[^{]+)?(?:\{|=>)/g)].map(m=>m[1]));
+    [...s.matchAll(/\b(?:class|struct|enum|interface)\s+(\w+)/g)].forEach(m=>defined.add(m[1]));
+    [...s.matchAll(/\b(?:Action|Func)(?:<[^>]*>)?\s+(\w+)/g)].forEach(m=>defined.add(m[1]));
+    const missing=new Set();
+    for(const m of s.matchAll(/(^|[^.\w])([A-Z]\w*)\s*(?:<[^<>()]*>)?\s*\(/g)){ const n=m[2]; const pre=s.slice(Math.max(0,m.index-6),m.index+m[1].length); if(/new\s*$|typeof\s*$|nameof\s*$/.test(pre)) continue; if(defined.has(n)||OXIDE_BASE_CALLS.has(n)) continue; missing.add(n); }
+    const miss=[...missing].filter(n=>!/^(Info|Description|ChatCommand|ConsoleCommand|Command|JsonProperty|PluginReference|HookMethod|Obsolete|Serializable)$/.test(n));
+    if(miss.length) rem.push(`Calls ${miss.slice(0,8).join('(), ')}() but ${miss.length>1?'they are':'it is'} never defined — the AI reply was probably cut off. Ask Freebuff to send the rest.`); }
+  return {code:c,fixed,remaining:rem};
+}
 function fixCode(code){
   const fixed=[], rem=[]; let c=code.replace(/\r\n/g,'\n');
   if(/[“”‘’]/.test(stripCode(c))||/[“”]/.test(c)){ c=c.replace(/[“”„]/g,'"').replace(/[‘’]/g,"'"); fixed.push('Replaced smart quotes (“ ” ‘ ’) with normal quotes.'); }
@@ -1882,7 +1923,7 @@ function fixCode(code){
       if(/(^|[^.\w])Random\.(Range|value|insideUnitCircle|insideUnitSphere|onUnitSphere|rotation)\b/.test(st0)){ c=c.replace(/(^|[^.\w"])Random\.(Range|value|insideUnitCircle|insideUnitSphere|onUnitSphere|rotation)\b/gm,'$1UnityEngine.Random.$2'); n++; }
       if(/\bnew\s+Random\s*\(/.test(st0)){ c=c.replace(/\bnew\s+Random\s*\(/g,'new System.Random('); n++; }
       if(n) fixed.push('Fixed the ambiguous "Random" (System vs UnityEngine) that breaks compiling.'); } }
-  if(/\bvoid\s+OnPlayerInit\s*\(/.test(c)){ c=c.replace(/\bvoid\s+OnPlayerInit\s*\(/g,'void OnPlayerConnected('); fixed.push('Renamed removed hook OnPlayerInit → OnPlayerConnected.'); }
+  const RR=rustRules(c); c=RR.code; RR.fixed.forEach(f=>fixed.push(f));
   const st=()=>stripCode(c);
   const needs=[['System.Collections.Generic',/\b(List|Dictionary|HashSet|Queue|Stack|KeyValuePair)\s*</],['System.Linq',/\.(Where|Select|Any|All|FirstOrDefault|OrderBy|OrderByDescending|ToList|ToArray|Count)\s*\(\s*\w+\s*=>|\.(ToList|ToArray|Distinct|Take|Skip)\s*\(\s*\)/],
     ['Newtonsoft.Json',/\[JsonProperty|JsonConvert\.|ObjectCreationHandling/],['Oxide.Game.Rust.Cui',/\bCui(Helper|ElementContainer|Panel|Label|Button|Element|RawImageComponent|ImageComponent|RectTransformComponent|TextComponent|InputFieldComponent|NeedsCursorComponent)\b/],
@@ -1892,7 +1933,7 @@ function fixCode(code){
   if(missing.length){ const lines=missing.map(ns=>`using ${ns};`).join('\n'); const m=[...c.matchAll(/^\s*using\s+[\w.]+\s*;\s*$/gm)];
     if(m.length){ const last=m[m.length-1]; const at=last.index+last[0].length; c=c.slice(0,at)+'\n'+lines+c.slice(at); } else c=lines+'\n\n'+c;
     fixed.push(`Added missing using: ${missing.join(', ')}.`); }
-  { const sc0=syntaxCheck(c); if(sc0.o>sc0.c){ const n=sc0.o-sc0.c; let ind=n; c=c.trimEnd(); for(let k=0;k<n;k++){ ind--; c+='\n'+'    '.repeat(Math.max(0,ind))+'}'; } c+='\n'; fixed.push(`Added ${n} missing closing brace${n>1?'s':''} at the end.`); } }
+  { const sc0=syntaxCheck(c); if(sc0.o>sc0.c&&sc0.o-sc0.c>3) rem.push(`${sc0.o-sc0.c} closing braces are missing — the file looks cut off. Ask Freebuff for the rest instead of closing it.`); else if(sc0.o>sc0.c){ const n=sc0.o-sc0.c; let ind=n; c=c.trimEnd(); for(let k=0;k<n;k++){ ind--; c+='\n'+'    '.repeat(Math.max(0,ind))+'}'; } c+='\n'; fixed.push(`Added ${n} missing closing brace${n>1?'s':''} at the end.`); } }
   const clsM=c.match(/class\s+(\w+)\s*:\s*(RustPlugin|CovalencePlugin)/);
   if(!clsM) rem.push('No class inheriting RustPlugin / CovalencePlugin was found.');
   else {
@@ -1911,7 +1952,8 @@ function fixCode(code){
   if(/\(uint\)\s*\w+(\.\w+)*\.net\.ID|\.net\.ID\s*==\s*\d|\buint\s+\w+\s*=\s*[\w.]+\.net\.ID\b/.test(s2)) rem.push('Uses net.ID as a uint — entity IDs are NetworkableId now (use .Value for the number).');
   if(/\buint\s+\w+\s*=\s*[\w.]+\.uid\b|\(uint\)\s*[\w.]+\.uid\b/.test(s2)) rem.push('Uses item.uid as a uint — item IDs are ItemId now (use .Value for the number).');
   if(/\.userID\s*\.\s*ToString\s*\(\s*\)/.test(s2)) { c=c.replace(/\.userID\s*\.\s*ToString\s*\(\s*\)/g,'.UserIDString'); fixed.push('Replaced player.userID.ToString() with player.UserIDString.'); }
-  return {code:c.endsWith('\n')?c:c+'\n',fixed,remaining:rem};
+  rustRules(c).remaining.forEach(r=>rem.push(r));
+  return {code:c.endsWith('\n')?c:c+'\n',fixed,remaining:[...new Set(rem)]};
 }
 
 function renderIconPng(k){ return new Promise(res=>{ const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="96" height="96" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON_SVG[k]||''}</svg>`;
@@ -2090,18 +2132,22 @@ function checkToAI(full){
   const R=CHECK||{remaining:[]};
   AIST.task='fix'; AIST.source=VIEW==='ai'?'ai':'builder';
   AIST.errors=full?(R.remaining.length?R.remaining.join('\n'):'No known errors — review the whole plugin for compile errors, runtime bugs, null references and outdated Rust/Oxide APIs, then fix everything you find.'):R.remaining.join('\n');
-  AIST.prompt=full?`Do a full review: compile errors, runtime bugs, performance, outdated APIs. Keep all features and ${LANGKEEP()}.`:`Keep all features and ${LANGKEEP()}.`;
+  AIST.prompt=full?`Do a full review: compile errors, runtime bugs, performance, outdated APIs, and the logic itself — wrong default values (for example radiuses that are far too big), anything that could delete or change players' bases or items, and slow loops over all server entities. Keep all features and ${LANGKEEP()}.`:`Keep all features and ${LANGKEEP()}.`;
   saveAI(); document.getElementById('modal').classList.remove('open'); SEC='ai'; render();
   copyText(fullPrompt()).then(ok=>toast(ok?'Prompt copied — paste it into Freebuff':'Copy blocked — click "Copy prompt only"')); window.open('https://freebuff.com/app','_blank','noopener');
 }
 
 function useReply(text){
   text=String(text||''); if(!text.trim()){ toast('Paste the AI reply first'); return; }
-  const m=text.match(/```(?:csharp|cs|c#)?\s*\n([\s\S]*?)```/i);
+  const blocks=[...text.matchAll(/```(?:csharp|cs|c#)?[^\n]*\n([\s\S]*?)```/gi)].map(b=>b[1]);
+  const m=blocks.length?[null,blocks[0]]:null;
   let code=m?m[1]:(/namespace\s+Oxide\.Plugins/.test(text)?text:'');
+  // A long plugin sent in parts (Part 1/3, 2/3…): join the blocks back into one file
+  if(blocks.length>1&&/namespace\s+Oxide\.Plugins/.test(blocks[0])&&!blocks.slice(1).some(b=>/namespace\s+Oxide\.Plugins/.test(b))){ code=blocks.map(b=>b.replace(/^\s*\/\/\s*(?:===\s*)?Part\s+\d+\s*\/\s*\d+.*\n/i,'').replace(/\n\s*\/\/\s*(?:===\s*)?(?:End of )?Part\s+\d+\s*\/\s*\d+.*\s*$/i,'\n').trimEnd()).join('\n'); toast(blocks.length+' parts joined into one file'); }
   if(!code){ AIRES={...AIRES,text,err:'',sources:[],busy:false}; render(); toast('No C# code found in the reply'); return; }
   AIRES.code=code.trimEnd()+'\n'; const cn=AIRES.code.match(/class\s+(\w+)\s*:\s*(?:RustPlugin|CovalencePlugin)/); AIRES.name=(cn?cn[1]:'AIPlugin')+'.cs';
-  AIRES.text=m?text:'**Code loaded.**'; AIRES.err=''; AIRES.sources=[]; VIEW='ai'; render(); toast(AIRES.name+' loaded');
+  AIRES.text=m?text:'**Code loaded.**'; AIRES.err=''; AIRES.sources=[]; VIEW='ai'; render();
+  const sc=syntaxCheck(AIRES.code); if(sc.o>sc.c) toast('This reply looks cut off ('+(sc.o-sc.c)+' missing "}") — ask Freebuff to send the rest'); else if(blocks.length<=1) toast(AIRES.name+' loaded');
 }
 function saveAI(){ try{ const o={...AIST,reply:'',key:''}; localStorage.setItem('pluginforge.v3.ai',JSON.stringify(o)); }catch(e){} }
 
