@@ -2103,7 +2103,7 @@ MY PLUGIN: class ${nn} (file ${nn}.cs), [Info("${nn.replace(/([a-z])([A-Z])/g,'$
 WHAT THE ORIGINAL PLUGIN CAN DO (found automatically — the finished plugin must keep all of it):
 ${analysisText(A,40)}
 
-${first?'':`MY VERSION SO FAR already has these members (reuse them, don't create them again):\n${memberList(B.code)||'(empty)'}\n\n`}PART OF THE ORIGINAL TO REBUILD IN THIS STAGE (${st.lines} lines):
+${(AIST.docChange||'').trim()?`MY OWN CHANGES / NEW FEATURES (on top of the original):\n${AIST.docChange.trim()}\n${k===B.stages.length-1?'This is the LAST stage: make sure every change above is now fully done — add whatever is still missing.':'Build the ones that belong to this part now; the rest comes in later stages (the last stage finishes them).'}\n\n`:''}${first?'':`MY VERSION SO FAR already has these members (reuse them, don't create them again):\n${memberList(B.code)||'(empty)'}\n\n`}PART OF THE ORIGINAL TO REBUILD IN THIS STAGE (${st.lines} lines):
 \`\`\`csharp
 ${chunk}
 \`\`\`
