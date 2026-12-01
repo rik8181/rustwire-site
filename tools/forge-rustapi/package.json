@@ -1,0 +1,11 @@
+{
+  "name": "forge-rustapi",
+  "private": true,
+  "description": "Plugin Forge: keeps the current Rust API up to date automatically from Steam",
+  "main": "update.js",
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "adm-zip": "^0.5.16",
+    "steam-user": "^5.3.0"
+  }
+}
