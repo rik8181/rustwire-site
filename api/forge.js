@@ -1,8 +1,8 @@
 // Plugin Forge — per-user cloud projects
 // Auth: Discord OAuth access token (same RustWire Discord app) sent as "Authorization: Bearer <token>".
 // Storage: Supabase table public.forge_projects, accessed ONLY from here with the service role key.
-// Env vars (Vercel → Settings → Environment Variables):
-//   SUPABASE_SERVICE_ROLE_KEY  (required, never expose in the browser)
+// Env vars (Oracle server: /etc/site-api/rustwire.env, then: sudo systemctl restart site-rustwire):
+//   SUPABASE_SERVICE_ROLE_KEY  (required, never expose in the browser) - a new sb_secret_... key or the legacy service_role key
 //   SUPABASE_URL               (optional, defaults to the RustWire project)
 
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://pqlmxnatxfvjhjxwoydf.supabase.co';
@@ -32,7 +32,8 @@ function sb(path, options = {}) {
     ...options,
     headers: {
       apikey: SERVICE_KEY,
-      Authorization: 'Bearer ' + SERVICE_KEY,
+      // Legacy service_role keys are JWTs and go in Authorization too; new sb_secret_ keys only go in apikey.
+      ...(SERVICE_KEY.startsWith('eyJ') ? { Authorization: 'Bearer ' + SERVICE_KEY } : {}),
       'Content-Type': 'application/json',
       Prefer: 'return=representation',
       ...(options.headers || {}),
